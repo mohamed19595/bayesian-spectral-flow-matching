@@ -15,14 +15,24 @@ def features_to_positions(
     features: np.ndarray,
     n_atoms: int = N_ATOMS_AD3,
     feat_dim: int = FEAT_DIM,
+    template_pdb=None,
 ) -> np.ndarray:
-    """(B, n_atoms * feat_dim) COM-relative features -> (B, n_atoms, 3) positions in nm."""
+    """
+    Map flat features to (B, n_atoms, 3) positions in nm.
+
+    - 66-dim: COM-relative Cartesian (legacy reshape)
+    - 19-dim: internal torsion coordinates rebuilt via reference Z-matrix
+    """
     feats = np.asarray(features, dtype=np.float64)
     if feats.ndim == 1:
         feats = feats[np.newaxis, ...]
+    if feats.shape[-1] == 19:
+        from Dataset.internal_coords import features_to_positions as ic_to_pos
+
+        return ic_to_pos(feats, template_pdb=template_pdb)
     expected = n_atoms * feat_dim
     if feats.shape[-1] != expected:
-        raise ValueError(f"Expected feature dim {expected}, got {feats.shape[-1]}")
+        raise ValueError(f"Expected feature dim {expected} or 19, got {feats.shape[-1]}")
     return feats.reshape(feats.shape[0], n_atoms, feat_dim)
 
 

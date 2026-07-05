@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Callable, Optional
 
 import torch
+import torchdiffeq
 
 LogProbFn = Callable[[torch.Tensor], torch.Tensor]
 
@@ -16,6 +17,15 @@ def log_p0_gaussian(x0: torch.Tensor) -> torch.Tensor:
         torch.tensor(2.0 * torch.pi, device=x0.device, dtype=x0.dtype)
     )
     return -0.5 * (x0 ** 2).sum(dim=-1) + log_norm
+
+
+def log_p0_uniform_torus(x0: torch.Tensor) -> torch.Tensor:
+    """Log density of Uniform([-pi, pi]^d) for periodic torsion coords."""
+    d = x0.shape[-1]
+    log_norm = -d * torch.log(
+        torch.tensor(2.0 * torch.pi, device=x0.device, dtype=x0.dtype)
+    )
+    return torch.full((x0.shape[0],), log_norm, device=x0.device, dtype=x0.dtype)
 
 
 def exact_trace(model, x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
@@ -39,6 +49,33 @@ def exact_trace(model, x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
     return trace
 
 
+class _AugmentedODEFunc(torch.nn.Module):
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+
+    def forward(self, t, state):
+        x = state[:, :-1]
+        batch = x.shape[0]
+        t_batch = t.unsqueeze(0).expand(batch, 1).to(x.dtype).to(x.device)
+
+        with torch.enable_grad():
+            trace = exact_trace(self.model, x, t_batch)
+            velocity = self.model(x, t_batch)
+
+        dstate = torch.cat([velocity, (-trace).unsqueeze(-1)], dim=-1)
+        return dstate
+
+
+def _integration_kwargs(config):
+    method = getattr(config, "ode_method", "dopri5")
+    kwargs = {"method": method}
+    if method == "dopri5":
+        kwargs["rtol"] = getattr(config, "rtol", 1e-5)
+        kwargs["atol"] = getattr(config, "atol", 1e-5)
+    return kwargs
+
+
 def euler_integrate_with_logprob(
     model,
     x0: torch.Tensor,
@@ -46,11 +83,7 @@ def euler_integrate_with_logprob(
     log_p0: torch.Tensor,
     num_steps: Optional[int] = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """
-    Fixed-step Euler integration with log-density tracking.
-
-    d log p / dt = -tr(dv/dx)
-    """
+    """Fixed-step Euler integration with log-density tracking."""
     num_steps = num_steps if num_steps is not None else config.num_steps
     device = x0.device
     dtype = x0.dtype
@@ -74,6 +107,21 @@ def euler_integrate_with_logprob(
     return x, log_p
 
 
+def dopri5_integrate_with_logprob(
+    model,
+    x0: torch.Tensor,
+    config,
+    log_p0: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Adaptive Dormand-Prince integration with log-density tracking."""
+    aug_func = _AugmentedODEFunc(model)
+    state0 = torch.cat([x0, log_p0.unsqueeze(-1)], dim=-1)
+    t = torch.tensor([0.0, 1.0], device=x0.device, dtype=x0.dtype)
+    out = torchdiffeq.odeint(aug_func, state0, t, **_integration_kwargs(config))
+    final = out[-1]
+    return final[:, :-1], final[:, -1]
+
+
 def infer_with_logprob(
     model,
     x0: torch.Tensor,
@@ -85,7 +133,7 @@ def infer_with_logprob(
     """
     Sample x1 from x0 and compute log p_theta(x1) under the CNF induced by v_theta.
 
-    Phase 1: exact-trace likelihood is implemented for model_type='mlp' only.
+    Uses Dopri5 when config.ode_method == 'dopri5', otherwise fixed-step Euler.
     """
     if model_type != "mlp":
         raise NotImplementedError(
@@ -95,13 +143,21 @@ def infer_with_logprob(
 
     model.eval()
     log_p0 = source_log_prob_fn(x0)
+    method = getattr(config, "ode_method", "dopri5")
+    if method == "dopri5":
+        return dopri5_integrate_with_logprob(model, x0, config, log_p0)
     return euler_integrate_with_logprob(
         model, x0, config, log_p0, num_steps=num_steps
     )
 
 
 def make_source_log_prob_fn(flow_config) -> LogProbFn:
-    """Build log p0 for Gaussian or Matérn graph source."""
+    """Build log p0 for Gaussian, uniform torus, or Matérn graph source."""
+    if getattr(flow_config, "periodic_dims", False) or getattr(
+        flow_config, "feature_mode", ""
+    ) == "internal":
+        return log_p0_uniform_torus
+
     if flow_config.use_spectral and flow_config.use_matern_source:
         if flow_config.laplacian is None:
             raise ValueError("laplacian required for Matérn source log-density.")

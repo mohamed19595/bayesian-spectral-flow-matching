@@ -1,0 +1,25 @@
+{
+  "timestamp_utc": "2026-07-05T22:55:00+00:00",
+  "config": {
+    "feature_mode": "internal",
+    "ode_method": "dopri5",
+    "rtol": 1e-5,
+    "atol": 1e-5,
+    "state_dim": 19,
+    "dataset_size": 16384,
+    "num_epochs": 1000,
+    "batch_size": 1024,
+    "test_samples": 256,
+    "checkpoint": "checkpoints/benchmark_molecule_standard_internal.pth"
+  },
+  "metrics": {
+    "w2_torsion": 12.485242222682757,
+    "rmsd": {"mean": 0.2058499242208351, "std": 0.11607740123372719},
+    "t_w2_raw": 1.3992364118382434,
+    "e_w2_raw": 1667.5176620868328,
+    "ess": 0.003958160764795293,
+    "t_w2_reweighted": 0.9836034303376836,
+    "e_w2_reweighted": 20.334131638381614
+  },
+  "notes": "256-sample eval with Dopri5 SNIS on CPU. Compare to Cartesian baseline ESS=0.0001."
+}

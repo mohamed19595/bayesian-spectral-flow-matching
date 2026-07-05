@@ -13,12 +13,18 @@ class ODEFunc(torch.nn.Module):
         t_col = t.unsqueeze(0).expand(batch, 1).to(x.dtype).to(x.device)
         return self.model(x, t_col)
 
+
+def _integration_kwargs(config):
+    method = getattr(config, "ode_method", "dopri5")
+    kwargs = {"method": method}
+    if method == "dopri5":
+        kwargs["rtol"] = getattr(config, "rtol", 1e-5)
+        kwargs["atol"] = getattr(config, "atol", 1e-5)
+    return kwargs
+
+
 def infer(model, x, config):
-    # define the ODE function for the flow
     ode_func = ODEFunc(model)
-    # define the time points for integration
     t = torch.linspace(0, 1, steps=config.num_steps).to(config.device)
-    # integrate the ODE to get the flow output
-    flow_output = torchdiffeq.odeint(ode_func, x, t)
+    flow_output = torchdiffeq.odeint(ode_func, x, t, **_integration_kwargs(config))
     return flow_output
-    
