@@ -1,0 +1,31 @@
+{
+  "timestamp_utc": "2026-07-05T21:30:35.257468+00:00",
+  "config": {
+    "model_type": "mlp",
+    "use_sobolev": false,
+    "graph_type": "bond",
+    "dataset_size": 16384,
+    "num_epochs": 1000,
+    "batch_size": 1024,
+    "num_steps": 10,
+    "max_frames": 8192,
+    "test_samples": 10000,
+    "falcon_metrics": true,
+    "snis": true,
+    "temperature_k": 310.0,
+    "checkpoint": "checkpoints/benchmark_molecule_standard_1000ep.pth",
+    "logprob_batch_size": 64
+  },
+  "metrics": {
+    "w2_euclidean": 0.8328218529303084,
+    "rmsd": {
+      "mean": 0.18130067619646334,
+      "std": 0.030497821922491623
+    },
+    "t_w2_raw": 1.32395402681186,
+    "e_w2_raw": 4.830354649704998e+22,
+    "ess": 0.0001,
+    "t_w2_reweighted": 1.6804313431936166,
+    "e_w2_reweighted": 2622.1731788784036
+  }
+}
