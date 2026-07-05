@@ -225,16 +225,25 @@ def positions_to_features(
     positions_nm: np.ndarray,
     feature_mode: str = "com_relative",
     reference_nm: Optional[np.ndarray] = None,
+    pdb_path: Union[str, Path] = DEFAULT_TRAIN_PDB,
 ) -> np.ndarray:
     """
-    Convert (B, n_atoms, 3) positions to flat (B, 66) feature vectors.
+    Convert (B, n_atoms, 3) positions to feature vectors.
 
     feature_mode:
-        - "com_relative": subtract per-frame center of mass
-        - "ref_displacement": subtract reference structure (n_atoms, 3)
+        - "com_relative": subtract per-frame center of mass -> (B, 66)
+        - "ref_displacement": subtract reference structure -> (B, 66)
+        - "internal": Z-matrix torsion angles -> (B, 19)
     """
     if positions_nm.ndim == 2:
         positions_nm = positions_nm[np.newaxis, ...]
+
+    if feature_mode == "internal":
+        from Dataset.internal_coords import cartesian_to_torsions, torsions_to_features
+
+        return torsions_to_features(
+            cartesian_to_torsions(positions_nm, pdb_path=pdb_path)
+        )
 
     if feature_mode == "com_relative":
         feats = positions_nm - center_of_mass(positions_nm)
@@ -245,7 +254,7 @@ def positions_to_features(
     else:
         raise ValueError(
             f"Unknown feature_mode '{feature_mode}'. "
-            "Expected 'com_relative' or 'ref_displacement'."
+            "Expected 'com_relative', 'ref_displacement', or 'internal'."
         )
     return feats.reshape(feats.shape[0], -1)
 
@@ -349,14 +358,21 @@ class AD3TrajectorySampler:
         return self._positions[idx]
 
     def __call__(self, num_samples: int, output_dim: int, device) -> torch.Tensor:
-        if output_dim != STATE_DIM:
+        if self.feature_mode == "internal":
+            from Dataset.internal_coords import STATE_DIM_INTERNAL
+
+            expected = STATE_DIM_INTERNAL
+        else:
+            expected = STATE_DIM
+        if output_dim != expected:
             raise ValueError(
-                f"AD3 molecule state dim is {STATE_DIM}, got output_dim={output_dim}"
+                f"AD3 molecule state dim is {expected}, got output_dim={output_dim}"
             )
         frames = self.sample_frames(num_samples)
         feats = positions_to_features(
             frames,
             feature_mode=self.feature_mode,
             reference_nm=self._reference_nm,
+            pdb_path=self.pdb_path,
         )
         return torch.from_numpy(feats).float().to(device)

@@ -27,23 +27,46 @@ from Tests.boltzmann_metrics import (
     torus_wasserstein_w2,
 )
 
-N_ATOMS = molecule_graph.N_ATOMS_AD3
-STATE_DIM = molecule_graph.STATE_DIM
+from Dataset.molecule_graph import (
+    DEFAULT_TRAIN_NPZ,
+    DEFAULT_TRAIN_PDB,
+    DEFAULT_TEST_NPZ,
+    N_ATOMS_AD3,
+    STATE_DIM,
+)
+from Dataset import internal_coords
+
+STATE_DIM_INTERNAL = internal_coords.STATE_DIM_INTERNAL
+
+N_ATOMS = N_ATOMS_AD3
 GRAPH_FNO_TYPES = {"graph_laplacian_fno", "graph_sobolev_fno"}
+
+
+def _state_dim(feature_mode: str) -> int:
+    if feature_mode == "internal":
+        return STATE_DIM_INTERNAL
+    return STATE_DIM
+
+
+def _positions_from_features(features: np.ndarray, feature_mode: str, pdb_path):
+    if feature_mode == "internal":
+        return internal_coords.features_to_positions(features, template_pdb=pdb_path)
+    return dihedrals.features_to_positions(features)
 
 
 def _evaluate_falcon_metrics(
     x_gen_np: np.ndarray,
     x_true_np: np.ndarray,
     pdb_path,
+    feature_mode: str = "com_relative",
     temperature_k: float = 310.0,
     log_p_gen: Optional[np.ndarray] = None,
     snis: bool = False,
     snis_seed: int = 0,
 ) -> dict:
     """Compute T-W2, E-W2, and optional SNIS-reweighted metrics."""
-    pos_gen = dihedrals.features_to_positions(x_gen_np)
-    pos_true = dihedrals.features_to_positions(x_true_np)
+    pos_gen = _positions_from_features(x_gen_np, feature_mode, pdb_path)
+    pos_true = _positions_from_features(x_true_np, feature_mode, pdb_path)
 
     dih_gen = dihedrals.ad3_backbone_dihedrals(pos_gen)
     dih_true = dihedrals.ad3_backbone_dihedrals(pos_true)
@@ -81,7 +104,7 @@ def _evaluate_falcon_metrics(
         )
 
     x_resampled = resample_weighted(x_gen_np, log_w, n_out=x_gen_np.shape[0], seed=snis_seed)
-    pos_resampled = dihedrals.features_to_positions(x_resampled)
+    pos_resampled = _positions_from_features(x_resampled, feature_mode, pdb_path)
     dih_resampled = dihedrals.ad3_backbone_dihedrals(pos_resampled)
     e_resampled = energy_eval.evaluate_potential_energy(pos_resampled)
 
@@ -150,6 +173,10 @@ def benchmark_molecule_ad3(
     train_npz = train_npz or molecule_graph.DEFAULT_TRAIN_NPZ
     test_npz = test_npz or molecule_graph.DEFAULT_TEST_NPZ
 
+    state_dim = _state_dim(feature_mode)
+    if feature_mode == "internal" and use_sobolev:
+        raise ValueError("Internal coordinates are not supported with spectral/Sobolev FM.")
+
     _, laplacian, edges = molecule_graph.build_ad3_laplacian(
         pdb_path,
         graph_type=graph_type,
@@ -158,7 +185,7 @@ def benchmark_molecule_ad3(
     )
     print(
         f"AD3 {graph_type} graph: {len(edges)} edges, "
-        f"state dim {STATE_DIM}, L shape {tuple(laplacian.shape)}"
+        f"state dim {state_dim}, L shape {tuple(laplacian.shape)}"
     )
 
     train_sampler = molecule_graph.AD3TrajectorySampler(
@@ -178,6 +205,13 @@ def benchmark_molecule_ad3(
     def target_sampler(num_samples, output_dim, device):
         return train_sampler(num_samples, output_dim, device)
 
+    def source_sampler(num_samples, output_dim, device):
+        if feature_mode == "internal":
+            from Dataset.internal_coords import sample_uniform_torsions
+
+            return sample_uniform_torsions(num_samples, device)
+        return torch.randn(num_samples, output_dim, device=device)
+
     if checkpoint_path is None:
         tag = "sobolev" if use_sobolev else "standard"
         model_tag = "" if model_type == "mlp" else f"_{model_type}"
@@ -191,26 +225,27 @@ def benchmark_molecule_ad3(
         trainer = Trainer.from_checkpoint(
             checkpoint_path,
             target_sampler=target_sampler,
+            source_sampler=source_sampler,
         )
     else:
         if balanced_models:
             model_cfg = MA.balanced_ad3_model_config(
-                STATE_DIM,
+                state_dim,
                 laplacian,
                 model_type=model_type,
                 sobolev_alpha=alpha,
             )
         elif model_type in GRAPH_FNO_TYPES and fno_light:
             model_cfg = MA.light_graph_fno_config(
-                STATE_DIM,
+                state_dim,
                 laplacian,
                 model_type=model_type,
                 sobolev_alpha=alpha,
             )
         elif model_type in GRAPH_FNO_TYPES:
             model_cfg = config.ModelConfig(
-                input_dim=STATE_DIM,
-                output_dim=STATE_DIM,
+                input_dim=state_dim,
+                output_dim=state_dim,
                 intermediate_dim=256,
                 model_type=model_type,
                 laplacian=laplacian,
@@ -222,8 +257,8 @@ def benchmark_molecule_ad3(
             )
         elif model_type == "fno1d":
             model_cfg = config.ModelConfig(
-                input_dim=STATE_DIM,
-                output_dim=STATE_DIM,
+                input_dim=state_dim,
+                output_dim=state_dim,
                 intermediate_dim=256,
                 model_type="fno1d",
                 fno_modes=fno_modes,
@@ -232,8 +267,8 @@ def benchmark_molecule_ad3(
             )
         else:
             model_cfg = config.ModelConfig(
-                input_dim=STATE_DIM,
-                output_dim=STATE_DIM,
+                input_dim=state_dim,
+                output_dim=state_dim,
                 intermediate_dim=512,
                 model_type=model_type,
             )
@@ -254,6 +289,11 @@ def benchmark_molecule_ad3(
                 laplacian=laplacian if use_sobolev else None,
                 spectral_loss_modes=spectral_loss_modes if use_sobolev else None,
                 spectral_loss_basis="laplacian" if use_sobolev else "laplacian",
+                ode_method="dopri5",
+                rtol=1e-5,
+                atol=1e-5,
+                feature_mode=feature_mode,
+                periodic_dims=(feature_mode == "internal"),
             ),
             model_config=model_cfg,
             dataset_size=dataset_size,
@@ -261,6 +301,7 @@ def benchmark_molecule_ad3(
             batch_size=batch_size,
             checkpoint_path=checkpoint_path,
             target_sampler=target_sampler,
+            source_sampler=source_sampler,
         )
         trainer.train()
         trainer.save_checkpoint(checkpoint_path)
@@ -274,7 +315,7 @@ def benchmark_molecule_ad3(
         x_generated = trainer.infer(num_samples=test_samples)
 
     x_generated = x_generated[-1] if x_generated.dim() == 3 else x_generated
-    x_true = eval_sampler(test_samples, STATE_DIM, trainer.flow_config.device)
+    x_true = eval_sampler(test_samples, state_dim, trainer.flow_config.device)
 
     x_gen_np = x_generated.detach().cpu().numpy()
     x_true_np = x_true.detach().cpu().numpy()
@@ -293,7 +334,16 @@ def benchmark_molecule_ad3(
         print(f"Sobolev spectral Wasserstein distance (beta={beta}): {w2_sob:.4f}")
         metrics["w2_sobolev"] = w2_sob
 
-    rmsd_stats = rmsd_distribution(x_gen_np, x_true_np, n_atoms=N_ATOMS)
+    if feature_mode == "internal":
+        pos_gen = _positions_from_features(x_gen_np, feature_mode, pdb_path)
+        pos_true = _positions_from_features(x_true_np, feature_mode, pdb_path)
+        rmsd_stats = rmsd_distribution(
+            pos_gen.reshape(pos_gen.shape[0], -1),
+            pos_true.reshape(pos_true.shape[0], -1),
+            n_atoms=N_ATOMS,
+        )
+    else:
+        rmsd_stats = rmsd_distribution(x_gen_np, x_true_np, n_atoms=N_ATOMS)
     print(
         f"COM-aligned RMSD (nm): mean={rmsd_stats['mean']:.4f}, "
         f"std={rmsd_stats['std']:.4f}"
@@ -305,6 +355,7 @@ def benchmark_molecule_ad3(
             x_gen_np,
             x_true_np,
             pdb_path=pdb_path,
+            feature_mode=feature_mode,
             temperature_k=temperature_k,
             log_p_gen=log_p_gen,
             snis=snis,

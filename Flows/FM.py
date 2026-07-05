@@ -40,12 +40,30 @@ class ConditionalFM():
         #mse CFM loss
         loss = torch.mean((score - target)**2)
         return loss
-    def get_path(self):
-        pass
-    def step():
-        pass
-    def preprocess_batch():
-        pass
+
+
+class PeriodicConditionalFM(ConditionalFM):
+    """Conditional FM with shortest-path interpolation on periodic dimensions."""
+
+    @staticmethod
+    def _wrap_pi(x: torch.Tensor) -> torch.Tensor:
+        return (x + torch.pi) % (2.0 * torch.pi) - torch.pi
+
+    def _periodic_delta(self, x0: torch.Tensor, x1: torch.Tensor) -> torch.Tensor:
+        return self._wrap_pi(x1 - x0)
+
+    def sample_from_cond_path(self, x0, x1, t):
+        delta = self._periodic_delta(x0, x1)
+        return self._wrap_pi(x0 + t * delta)
+
+    def compute_loss(self, x0, x1):
+        batch_size = x0.shape[0]
+        t = torch.rand(batch_size, device=self.config.device).unsqueeze(1)
+        delta = self._periodic_delta(x0, x1)
+        xt = self._wrap_pi(x0 + t * delta)
+        score = self.model(xt, t)
+        return torch.mean((score - delta) ** 2)
+
 
 class SpectralFM(ConditionalFM):
     def __init__(self, model, config):
