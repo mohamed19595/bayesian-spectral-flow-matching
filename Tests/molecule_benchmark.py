@@ -54,6 +54,29 @@ def _positions_from_features(features: np.ndarray, feature_mode: str, pdb_path):
     return dihedrals.features_to_positions(features)
 
 
+def _rmsd_on_subset(
+    x_gen_np,
+    x_true_np,
+    feature_mode: str,
+    pdb_path,
+    n_atoms: int,
+    max_samples: int = 512,
+):
+    """RMSD is O(n*m); subsample for large FALCON eval sets."""
+    n = min(max_samples, x_gen_np.shape[0], x_true_np.shape[0])
+    if n < x_gen_np.shape[0]:
+        print(f"RMSD: subsampling {n}/{x_gen_np.shape[0]} conformers")
+    if feature_mode == "internal":
+        pos_gen = _positions_from_features(x_gen_np[:n], feature_mode, pdb_path)
+        pos_true = _positions_from_features(x_true_np[:n], feature_mode, pdb_path)
+        return rmsd_distribution(
+            pos_gen.reshape(n, -1),
+            pos_true.reshape(n, -1),
+            n_atoms=n_atoms,
+        )
+    return rmsd_distribution(x_gen_np[:n], x_true_np[:n], n_atoms=n_atoms)
+
+
 def _evaluate_falcon_metrics(
     x_gen_np: np.ndarray,
     x_true_np: np.ndarray,
@@ -328,22 +351,18 @@ def benchmark_molecule_ad3(
     if use_sobolev and trainer.cfm._eigenvalues is not None:
         evals = trainer.cfm._eigenvalues.detach().cpu().numpy()
         evecs = trainer.cfm._eigenvectors.detach().cpu().numpy()
+        n_sob = min(512, x_gen_np.shape[0], x_true_np.shape[0])
+        if n_sob < x_gen_np.shape[0]:
+            print(f"Sobolev W2: subsampling {n_sob}/{x_gen_np.shape[0]} conformers")
         w2_sob = sobolev_wasserstein_distance(
-            x_true_np, x_gen_np, evals, evecs, beta=beta
+            x_true_np[:n_sob], x_gen_np[:n_sob], evals, evecs, beta=beta
         )
         print(f"Sobolev spectral Wasserstein distance (beta={beta}): {w2_sob:.4f}")
         metrics["w2_sobolev"] = w2_sob
 
-    if feature_mode == "internal":
-        pos_gen = _positions_from_features(x_gen_np, feature_mode, pdb_path)
-        pos_true = _positions_from_features(x_true_np, feature_mode, pdb_path)
-        rmsd_stats = rmsd_distribution(
-            pos_gen.reshape(pos_gen.shape[0], -1),
-            pos_true.reshape(pos_true.shape[0], -1),
-            n_atoms=N_ATOMS,
-        )
-    else:
-        rmsd_stats = rmsd_distribution(x_gen_np, x_true_np, n_atoms=N_ATOMS)
+    rmsd_stats = _rmsd_on_subset(
+        x_gen_np, x_true_np, feature_mode, pdb_path, n_atoms=N_ATOMS
+    )
     print(
         f"COM-aligned RMSD (nm): mean={rmsd_stats['mean']:.4f}, "
         f"std={rmsd_stats['std']:.4f}"
