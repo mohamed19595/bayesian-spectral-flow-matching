@@ -18,6 +18,11 @@ class FlowConfig():
         spectral_loss_modes=None,
         spectral_loss_basis="laplacian",
         grid_shape=None,
+        ode_method="dopri5",
+        rtol=1e-5,
+        atol=1e-5,
+        feature_mode="com_relative",
+        periodic_dims=False,
     ):
         self.num_steps = num_steps
         self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -35,6 +40,11 @@ class FlowConfig():
         self.spectral_loss_modes = spectral_loss_modes
         self.spectral_loss_basis = spectral_loss_basis
         self.grid_shape = grid_shape
+        self.ode_method = ode_method
+        self.rtol = rtol
+        self.atol = atol
+        self.feature_mode = feature_mode
+        self.periodic_dims = periodic_dims
 
 class SDEConfig():
     def __init__(self, num_steps=1000):

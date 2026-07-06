@@ -75,6 +75,8 @@ class Trainer:
         )
         if self.flow_config.use_spectral:
             self.cfm = FM.SpectralFM(self.model, self.flow_config)
+        elif getattr(self.flow_config, "periodic_dims", False):
+            self.cfm = FM.PeriodicConditionalFM(self.model, self.flow_config)
         else:
             self.cfm = FM.ConditionalFM(self.model, self.flow_config)
 
@@ -93,7 +95,13 @@ class Trainer:
         self.training_losses = []
     
     def _default_source_sampler(self, num_samples, input_dim, device):
-        """Default source distribution: standard Gaussian."""
+        """Default source: Gaussian, uniform torus (internal), or Matérn graph."""
+        if getattr(self.flow_config, "periodic_dims", False) or getattr(
+            self.flow_config, "feature_mode", ""
+        ) == "internal":
+            from Dataset.internal_coords import sample_uniform_torsions
+
+            return sample_uniform_torsions(num_samples, device)
         if self.flow_config.use_spectral and self.flow_config.use_matern_source:
             if self.flow_config.laplacian is None:
                 raise ValueError("FlowConfig.laplacian is required for Matérn source sampling.")
@@ -229,6 +237,11 @@ class Trainer:
             "spectral_loss_modes": getattr(self.flow_config, "spectral_loss_modes", None),
             "spectral_loss_basis": getattr(self.flow_config, "spectral_loss_basis", "laplacian"),
             "grid_shape": getattr(self.flow_config, "grid_shape", None),
+            "ode_method": getattr(self.flow_config, "ode_method", "dopri5"),
+            "rtol": getattr(self.flow_config, "rtol", 1e-5),
+            "atol": getattr(self.flow_config, "atol", 1e-5),
+            "feature_mode": getattr(self.flow_config, "feature_mode", "com_relative"),
+            "periodic_dims": getattr(self.flow_config, "periodic_dims", False),
         }
 
     def _model_config_dict(self):

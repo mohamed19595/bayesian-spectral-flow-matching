@@ -1,0 +1,38 @@
+{
+  "timestamp_utc": "2026-07-06T03:02:50.692051+00:00",
+  "config": {
+    "model_type": "fno1d",
+    "feature_mode": "com_relative",
+    "graph_type": "bond",
+    "fno_width": 48,
+    "fno_layers": 4,
+    "fno_modes": 66,
+    "num_epochs": 2000,
+    "dataset_size": 16384,
+    "batch_size": 1024,
+    "ode_method": "dopri5",
+    "falcon_metrics": true,
+    "snis": false
+  },
+  "results": {
+    "standard": {
+      "w2_euclidean": 1.2989,
+      "rmsd": {
+        "mean": 0.1656,
+        "std": 0.06
+      },
+      "t_w2_raw": 0.9564,
+      "e_w2_raw": 1.4577766233201026e+16
+    },
+    "spectral": {
+      "w2_euclidean": 1.173167188406088,
+      "w2_sobolev": 1.1031851352266735,
+      "rmsd": {
+        "mean": 0.1283811984552638,
+        "std": 0.021341746301287417
+      },
+      "t_w2_raw": 0.35413497016329887,
+      "e_w2_raw": 3980398.5005168896
+    }
+  }
+}
